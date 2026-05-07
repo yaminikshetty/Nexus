@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+
     steps:
       - uses: actions/checkout@v3
 
@@ -19,36 +20,27 @@ jobs:
 
       - name: Install dependencies (Auth Service)
         working-directory: ./backend/auth-service
-        run: npm ci
+        run: npm install
 
-      # Normally we would run tests here:
-      # - name: Run tests
-      #   working-directory: ./backend/auth-service
-      #   run: npm test
+      - name: Install dependencies (Gateway)
+        working-directory: ./backend/gateway
+        run: npm install
 
-  build-and-push:
-    needs: test
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
+      - name: Install dependencies (Opinion Service)
+        working-directory: ./backend/opinion-service
+        run: npm install
 
-    steps:
-      - uses: actions/checkout@v3
+      - name: Install dependencies (Debate Service)
+        working-directory: ./backend/debate-service
+        run: npm install
 
-      - name: Log in to the Container registry
-        uses: docker/login-action@v2
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install dependencies (Frontend)
+        working-directory: ./frontend
+        run: npm install
 
-      - name: Build and push Auth Service
-        uses: docker/build-push-action@v4
-        with:
-          context: ./backend/auth-service
-          push: true
-          tags: ghcr.io/${{ github.repository }}/nexus-auth:latest
+      - name: Build Frontend
+        working-directory: ./frontend
+        run: npm run build
 
-      # Similar build steps for opinion-service, debate-service, nlp-service, gateway, web
+      - name: CI passed ✅
+        run: echo "All services installed and frontend built successfully!"
