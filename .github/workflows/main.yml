@@ -1,0 +1,54 @@
+name: CI/CD Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Use Node.js 20
+        uses: actions/setup-node@v3
+        with:
+          node-version: '20'
+
+      - name: Install dependencies (Auth Service)
+        working-directory: ./backend/auth-service
+        run: npm ci
+
+      # Normally we would run tests here:
+      # - name: Run tests
+      #   working-directory: ./backend/auth-service
+      #   run: npm test
+
+  build-and-push:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v2
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Auth Service
+        uses: docker/build-push-action@v4
+        with:
+          context: ./backend/auth-service
+          push: true
+          tags: ghcr.io/${{ github.repository }}/nexus-auth:latest
+
+      # Similar build steps for opinion-service, debate-service, nlp-service, gateway, web

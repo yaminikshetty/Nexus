@@ -1,0 +1,115 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id             String   @id @default(cuid())
+  email          String   @unique
+  username       String   @unique
+  passwordHash   String
+  avatarColor    String   @default("#7F77DD")
+  avatarInitials String   @default("U")
+  bio            String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  opinions       Opinion[]
+  comments       Comment[]
+  debateMessages DebateMessage[]
+  followers      Connection[]    @relation("Following")
+  following      Connection[]    @relation("Follower")
+  debateRooms    DebateRoom[]
+
+  @@map("users")
+}
+
+model Opinion {
+  id             String   @id @default(cuid())
+  content        String
+  topicTag       String
+  sentimentScore Float    @default(0)
+  sentimentLabel String   @default("Neutral")
+  upvotes        Int      @default(0)
+  userId         String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comments       Comment[]
+  debateRooms    DebateRoom[]
+
+  @@map("opinions")
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  content   String
+  opinionId String
+  userId    String
+  upvotes   Int      @default(0)
+  createdAt DateTime @default(now())
+
+  opinion   Opinion  @relation(fields: [opinionId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("comments")
+}
+
+model DebateRoom {
+  id           String   @id @default(cuid())
+  opinionId    String
+  title        String
+  isLive       Boolean  @default(true)
+  watcherCount Int      @default(0)
+  createdById  String
+  createdAt    DateTime @default(now())
+
+  opinion      Opinion         @relation(fields: [opinionId], references: [id], onDelete: Cascade)
+  createdBy    User            @relation(fields: [createdById], references: [id])
+  messages     DebateMessage[]
+
+  @@map("debate_rooms")
+}
+
+model DebateMessage {
+  id            String   @id @default(cuid())
+  roomId        String
+  userId        String
+  content       String
+  side          Side     @default(WATCHING)
+  logicScore    Float    @default(0)
+  toxicityScore Float    @default(0)
+  createdAt     DateTime @default(now())
+
+  room          DebateRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("debate_messages")
+}
+
+model Connection {
+  id          String   @id @default(cuid())
+  followerId  String
+  followingId String
+  createdAt   DateTime @default(now())
+
+  follower    User @relation("Follower", fields: [followerId], references: [id], onDelete: Cascade)
+  following   User @relation("Following", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@map("connections")
+}
+
+enum Side {
+  FOR
+  AGAINST
+  WATCHING
+}

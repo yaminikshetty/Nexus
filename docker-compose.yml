@@ -1,0 +1,230 @@
+version: '3.9'
+
+networks:
+  nexus-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  mongo_data:
+  neo4j_data:
+  prometheus_data:
+  grafana_data:
+
+services:
+  # ─── Databases ───────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: nexus-postgres
+    environment:
+      POSTGRES_USER: nexus
+      POSTGRES_PASSWORD: nexus_secret
+      POSTGRES_DB: nexus_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - nexus-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexus -d nexus_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: nexus-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - nexus-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mongodb:
+    image: mongo:7
+    container_name: nexus-mongo
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: nexus
+      MONGO_INITDB_ROOT_PASSWORD: nexus_secret
+      MONGO_INITDB_DATABASE: nexus_analytics
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - nexus-net
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  neo4j:
+    image: neo4j:5
+    container_name: nexus-neo4j
+    environment:
+      NEO4J_AUTH: neo4j/nexus_secret
+      NEO4J_PLUGINS: '["apoc"]'
+    ports:
+      - "7474:7474"
+      - "7687:7687"
+    volumes:
+      - neo4j_data:/data
+    networks:
+      - nexus-net
+
+  # ─── Backend Services ─────────────────────────────────────────
+  gateway:
+    build:
+      context: ./backend/gateway
+      dockerfile: Dockerfile
+    container_name: nexus-gateway
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      OPINION_SERVICE_URL: http://opinion-service:3001
+      DEBATE_SERVICE_URL: http://debate-service:3002
+      AUTH_SERVICE_URL: http://auth-service:3003
+      JWT_SECRET: nexus_jwt_secret_key_change_in_production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - nexus-net
+
+  auth-service:
+    build:
+      context: ./backend/auth-service
+      dockerfile: Dockerfile
+    container_name: nexus-auth
+    ports:
+      - "3003:3003"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://nexus:nexus_secret@postgres:5432/nexus_db
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: nexus_jwt_secret_key_change_in_production
+      JWT_REFRESH_SECRET: nexus_refresh_secret_key_change_in_production
+      PORT: 3003
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - nexus-net
+
+  opinion-service:
+    build:
+      context: ./backend/opinion-service
+      dockerfile: Dockerfile
+    container_name: nexus-opinion
+    ports:
+      - "3001:3001"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://nexus:nexus_secret@postgres:5432/nexus_db
+      REDIS_URL: redis://redis:6379
+      MONGODB_URL: mongodb://nexus:nexus_secret@mongodb:27017/nexus_analytics
+      NLP_SERVICE_URL: http://nlp-service:8000
+      JWT_SECRET: nexus_jwt_secret_key_change_in_production
+      PORT: 3001
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      mongodb:
+        condition: service_healthy
+    networks:
+      - nexus-net
+
+  debate-service:
+    build:
+      context: ./backend/debate-service
+      dockerfile: Dockerfile
+    container_name: nexus-debate
+    ports:
+      - "3002:3002"
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://nexus:nexus_secret@postgres:5432/nexus_db
+      REDIS_URL: redis://redis:6379
+      NLP_SERVICE_URL: http://nlp-service:8000
+      JWT_SECRET: nexus_jwt_secret_key_change_in_production
+      PORT: 3002
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - nexus-net
+
+  nlp-service:
+    build:
+      context: ./backend/nlp-service
+      dockerfile: Dockerfile
+    container_name: nexus-nlp
+    ports:
+      - "8000:8000"
+    environment:
+      MONGODB_URL: mongodb://nexus:nexus_secret@mongodb:27017/nexus_analytics
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    networks:
+      - nexus-net
+
+  # ─── Frontend ─────────────────────────────────────────────────
+  web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: nexus-web
+    ports:
+      - "5173:80"
+    depends_on:
+      - gateway
+    networks:
+      - nexus-net
+
+  # ─── Monitoring ───────────────────────────────────────────────
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: nexus-prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    networks:
+      - nexus-net
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: nexus-grafana
+    ports:
+      - "3004:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: nexus_admin
+      GF_USERS_ALLOW_SIGN_UP: false
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources
+    depends_on:
+      - prometheus
+    networks:
+      - nexus-net
